@@ -5,20 +5,33 @@ import java.awt.image.BufferedImage
 import java.io.File
 import javax.imageio.ImageIO
 
-fun main() {
-    println("Enter rectangle width: ")
-    val width = readln().toInt()
-    println("Enter rectangle height: ")
-    val height = readln().toInt()
-    println("Enter output image name: ")
-    val outputImageName = readln()
-    val image = BufferedImage(width, height, BufferedImage.TYPE_INT_RGB)
-    val outputFile = File(outputImageName)
-    val graphics = image.createGraphics()
-    graphics.color = Color.BLACK
-    graphics.fillRect(0, 0, width, height)
-    graphics.color = Color.RED
-    graphics.drawLine(0, 0, width - 1, height - 1)
-    graphics.drawLine(0, height - 1, width - 1, 0)
-    ImageIO.write(image, "png", outputFile)
+fun main(vararg args: String) {
+    if (args.size == 4) {
+        val inputFileName = args[1]
+        val outputFileName = args[3]
+        val inFile = File(inputFileName)
+        if (inFile.exists()) {
+            val outputFile = File(outputFileName)
+            val image = ImageIO.read(inFile)
+            val width = image.width
+            val height = image.height
+            for (i in 0 until width) {
+                for (j in 0 until height) {
+                    val colorInt: Int = image.getRGB(i, j)
+
+// Method A: Using the Color class
+                    val color = Color(colorInt, false)
+                    val red = color.red
+                    val green = color.green
+                    val blue = color.blue
+
+                    image.setRGB(
+                        i, j,
+                        Color(255 - red, 255 - green, 255 - blue).rgb
+                    )
+                }
+            }
+            ImageIO.write(image, "png", outputFile)
+        }
+    }
 }
