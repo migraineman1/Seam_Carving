@@ -116,35 +116,37 @@ fun main(vararg args: String) {
                     }
                 }
 
-                val cumulativeEnergyMatrix = MutableList(width) { MutableList(height) { 0.0 } }
-                for (x in 0 until width) cumulativeEnergyMatrix[x][0] = (energyMatrix[x][0])
+                // swap height and width, x and y to spin it sideways
 
-                for (y in 1 until height) {
-                    for (x in 0 until width) {
+                val cumulativeEnergyMatrix = MutableList(height) { MutableList(width) { 0.0 } }
+                for (x in 0 until height) cumulativeEnergyMatrix[x][0] = (energyMatrix[0][x])
+
+                for (y in 1 until width) {
+                    for (x in 0 until height) {
                         // Find the minimum distTo of the 3 pixels above
                         val prevMin = listOf(x - 1, x, x + 1)
-                            .filter { it in 0 until width }
+                            .filter { it in 0 until height }
                             .map { cumulativeEnergyMatrix[it][y - 1] }
                             .minOrNull() ?: 0.0
 
-                        cumulativeEnergyMatrix[x][y] = energyMatrix[x][y] + prevMin
+                        cumulativeEnergyMatrix[x][y] = energyMatrix[y][x] + prevMin
                     }
                 }
 
                 var minX = 0
                 var minEnergy = Double.MAX_VALUE
-                for (x in 0 until width) {
-                    if (cumulativeEnergyMatrix[x][height - 1] < minEnergy) {
-                        minEnergy = cumulativeEnergyMatrix[x][height - 1]
+                for (x in 0 until height) {
+                    if (cumulativeEnergyMatrix[x][width - 1] < minEnergy) {
+                        minEnergy = cumulativeEnergyMatrix[x][width - 1]
                         minX = x
                     }
                 }
 
                 var currentX = minX
-                seam.add(Point(currentX, height - 1))
-                for (y in height - 2 downTo 0) {
+                seam.add(Point(currentX, width - 1))
+                for (y in width - 2 downTo 0) {
                     val nextX = listOf(currentX - 1, currentX, currentX + 1)
-                        .filter { it in 0 until width }
+                        .filter { it in 0 until height }
                         .minByOrNull { cumulativeEnergyMatrix[it][y] } ?: currentX
                     currentX = nextX
                     seam.add(Point(currentX, y))
@@ -152,7 +154,7 @@ fun main(vararg args: String) {
             }
             val seamPoints = seam.seam.toSet()
             image = image.map {
-                if (seamPoints.contains(Point(it.x, it.y))) RED else Color(it.red(), it.green(), it.blue(), it.alpha())
+                if (seamPoints.contains(Point(it.y, it.x))) RED else Color(it.red(), it.green(), it.blue(), it.alpha())
             }
 
             image.output(PngWriter.NoCompression, File(outputFileName))
