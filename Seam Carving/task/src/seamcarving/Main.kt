@@ -2,21 +2,52 @@ package seamcarving
 
 import com.sksamuel.scrimage.ImmutableImage
 import com.sksamuel.scrimage.nio.PngWriter
+import com.sksamuel.scrimage.pixels.Pixel
+import kotlinx.coroutines.CoroutineScope
+import kotlinx.coroutines.Deferred
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
-import kotlinx.coroutines.runBlocking
+import kotlinx.coroutines.coroutineScope
+import kotlinx.coroutines.launch
 import java.awt.Color
-import java.awt.Color.RED
+import java.awt.image.BufferedImage
 import java.io.File
 import kotlin.math.sqrt
-
+import kotlinx.coroutines.runBlocking
+import java.awt.Color.RED
+import kotlin.math.min
 data class Point(val x: Int, val y: Int)
+data class PointData(val point: Point, val energy: Double)
 data class Seam(val seam: MutableList<Point>) {
     val size: Int get() = seam.size
     val lastIndex: Int get() = seam.lastIndex
     fun add(point: Point) = seam.add(point)
     operator fun get(index: Int): Point = seam[index]
     operator fun iterator() = seam.iterator()
+}
+data class Energy(var energy: Double = Double.MAX_VALUE)
+data class EnergyMatrix(var energyMatrix:MutableList<MutableList<Double>>) {
+    operator fun get(x: Int, y: Int ): Double = energyMatrix[x][y]
+    operator fun get(x: Int): MutableList<Double> = energyMatrix[x]
+    operator fun set(x: Int, y: Int, value: Double) {
+        energyMatrix[x][y] = value
+    }
+    operator fun set(x: Int, value: MutableList<Double>) {
+        energyMatrix[x] = value
+    }
+}
+data class CumulativeEnergyMatrix(var cumulativeEnergyMatrix: MutableList<MutableList<Double>>) {
+    operator fun get(x: Int, y: Int ): Double = cumulativeEnergyMatrix[x][y]
+    operator fun get(x: Int): MutableList<Double> = cumulativeEnergyMatrix[x]
+    operator fun set(x: Int, y: Int, value: Double) {
+        cumulativeEnergyMatrix[x][y] = value
+    }
+    operator fun set(x: Int, value: MutableList<Double>) {
+        cumulativeEnergyMatrix[x] = value
+    }
+    val width: Int get() = cumulativeEnergyMatrix.size
+    val height: Int get() = cumulativeEnergyMatrix[0].size
 }
 
 /**
@@ -33,7 +64,6 @@ fun deltaXSquared(_x: Int, y: Int, width: Int, image: ImmutableImage): Int {
     if (x == 0) x = 1
     if (x == width - 1) x = width - 2
 
-    //var colorInt: Int = image.getRGB(x - 1, y)
     var pixel = image.pixel(x - 1, y)
     val red1 = pixel.red()
     val green1 = pixel.green()
@@ -46,16 +76,6 @@ fun deltaXSquared(_x: Int, y: Int, width: Int, image: ImmutableImage): Int {
 
     return (red1 - red2) * (red1 - red2) + (green1 - green2) * (green1 - green2) + (blue1 - blue2) * (blue1 - blue2)
 }
-
-/**
- * Calculates the squared difference in color values between two adjacent pixels vertically.
- *
- *  @param x - The x-coordinate of the pixel in the image.
- *  @param _y - The y-coordinate of the pixel in the image.
- *  @param height - The height of the image.
- *  @param image - The image to calculate the difference in color values for.
- *  @return The squared difference in color values between the two adjacent pixels.
- */
 
 fun deltaYSquared(x: Int, _y: Int, height: Int, image: ImmutableImage): Int {
     var y = _y
@@ -89,6 +109,96 @@ fun getEnergy(x: Int, y: Int, width: Int, height: Int, image: ImmutableImage): D
     return sqrt(deltaXSquared(x, y, width, image) + deltaYSquared(x, y, height, image).toDouble())
 }
 
+/**
+ * calculate energy matrix for the given image
+ *
+ * @param width width of the image
+ * @param height height of the image
+ * @param image image to calculate energy matrix for
+ *
+ * @return energy matrix for the given image
+ */
+suspend fun calculateEnergyMatrix(width: Int, height: Int, image: ImmutableImage): EnergyMatrix = coroutineScope {
+    val energyDeferredMatrix =  List(width) { i ->
+        List(height) { j ->
+            async { getEnergy(i, j, width, height, image) }
+        }
+    }
+    val energyMatrix: EnergyMatrix = EnergyMatrix(MutableList(width) { MutableList(height) {0.0}  } )
+
+    for (i in 0 until width) {
+        val rowValues = energyDeferredMatrix[i].awaitAll()
+        for (j in 0 until height) {
+            energyMatrix[i][j] = rowValues[j]
+        }
+    }
+    return@coroutineScope energyMatrix
+}
+
+/**
+ * calculate the next minimum energy value
+ *
+ * @param x x coordinate of the pixel
+ * @param y y coordinate of the pixel
+ * @param energyMatrix energy matrix for the given image
+ * @param cumulativeEnergyMatrix cumulative energy matrix for the given image
+ *
+ * @return next minimum energy value
+ */
+fun getNextEnergy(x: Int, y: Int, energyMatrix: EnergyMatrix, cumulativeEnergyMatrix: CumulativeEnergyMatrix): Double {
+    val xValues = listOf(x -  1, x, x + 1).filter { it >= 0 && it < energyMatrix.energyMatrix.size }
+    var energies = mutableListOf<Double>()
+    for (i in xValues) {
+        energies.add(energyMatrix[x][y] + cumulativeEnergyMatrix[i][y - 1])
+    }
+    return energies.minOrNull() ?: 0.0
+}
+
+/**
+ * calculate cumulative energy matrix for the given image
+ *
+ * @param width width of the image
+ * @param height height of the image
+ *
+ * @return energy matrix for the given image
+ */
+fun calculateCumulativeEnergyMatrix(energyMatrix: EnergyMatrix, width: Int, height: Int): CumulativeEnergyMatrix  {
+    val cumulativeEnergyMatrix: CumulativeEnergyMatrix = CumulativeEnergyMatrix(MutableList(width) { MutableList(height) {0.0}  } )
+    for (i in 0 until width) {
+        cumulativeEnergyMatrix[i][0] = energyMatrix[i][0]
+    }
+    for (j in 1 until height) {
+        for (i in 0 until width) {
+            cumulativeEnergyMatrix[i][j] = getNextEnergy(i, j, energyMatrix, cumulativeEnergyMatrix)
+        }
+    }
+
+    return cumulativeEnergyMatrix
+}
+
+/**
+ * gets the vertical seam in the image by finding the path of minimum cumulative energy
+ *
+ *
+ */
+fun getSeam(cumulativeEnergyMatrix: CumulativeEnergyMatrix, seam: Seam): Seam {
+    val width = cumulativeEnergyMatrix.width
+    val height = cumulativeEnergyMatrix.height
+    for (i in height - 2 downTo 0) {
+        val x = seam[seam.lastIndex].x
+        val xValues = listOf(x -  1, x, x + 1).filter { it >= 0 && it < width }
+        var minEnergy = Double.MAX_VALUE
+        var minX = x
+        for (j in xValues) {
+            if (cumulativeEnergyMatrix[j][i] < minEnergy) {
+                minEnergy = cumulativeEnergyMatrix[j][i]
+                minX = j
+            }
+        }
+        seam.add(Point(minX, i))
+    }
+    return seam
+}
 
 fun main(vararg args: String) {
     if (args.size == 4) {
@@ -96,69 +206,27 @@ fun main(vararg args: String) {
         val outputFileName = args[3]
         val inFile = File(inputFileName)
         if (inFile.exists()) {
-            var image = ImmutableImage.loader().fromFile(inFile)
+            val image = ImmutableImage.loader().fromFile(inFile)
             val width = image.width
             val height = image.height
-            val energyMatrix = MutableList(width) { MutableList(height) { 0.0 } }
-            var seam = Seam(mutableListOf())
 
-            runBlocking {
-                val energyDeferredMatrix = MutableList(width) { i ->
-                    MutableList(height) { j ->
-                        async { getEnergy(i, j, width, height, image) }
-                    }
-                }
-
-                for (i in 0 until width) {
-                    val rowValues = energyDeferredMatrix[i].awaitAll()
-                    for (j in 0 until height) {
-                        energyMatrix[i][j] = rowValues[j]
-                    }
-                }
-
-                // swap height and width, x and y to spin it sideways
-
-                val cumulativeEnergyMatrix = MutableList(height) { MutableList(width) { 0.0 } }
-                for (x in 0 until height) cumulativeEnergyMatrix[x][0] = (energyMatrix[0][x])
-
-                for (y in 1 until width) {
-                    for (x in 0 until height) {
-                        // Find the minimum distTo of the 3 pixels above
-                        val prevMin = listOf(x - 1, x, x + 1)
-                            .filter { it in 0 until height }
-                            .map { cumulativeEnergyMatrix[it][y - 1] }
-                            .minOrNull() ?: 0.0
-
-                        cumulativeEnergyMatrix[x][y] = energyMatrix[y][x] + prevMin
-                    }
-                }
-
-                var minX = 0
-                var minEnergy = Double.MAX_VALUE
-                for (x in 0 until height) {
-                    if (cumulativeEnergyMatrix[x][width - 1] < minEnergy) {
-                        minEnergy = cumulativeEnergyMatrix[x][width - 1]
-                        minX = x
-                    }
-                }
-
-                var currentX = minX
-                seam.add(Point(currentX, width - 1))
-                for (y in width - 2 downTo 0) {
-                    val nextX = listOf(currentX - 1, currentX, currentX + 1)
-                        .filter { it in 0 until height }
-                        .minByOrNull { cumulativeEnergyMatrix[it][y] } ?: currentX
-                    currentX = nextX
-                    seam.add(Point(currentX, y))
-                }
+            val seam = runBlocking {
+                val energyMatrix = calculateEnergyMatrix(width, height, image)
+                val cumulativeEnergyMatrix = calculateCumulativeEnergyMatrix(energyMatrix, width, height)
+                
+                val bottomRow = (0 until width).map { cumulativeEnergyMatrix[it, height - 1] }
+                val minValue = bottomRow.minOrNull() ?: 0.0
+                val bottomOfSeam = bottomRow.indexOf(minValue)
+                val initialSeam = Seam(mutableListOf(Point(bottomOfSeam, height - 1)))
+                getSeam(cumulativeEnergyMatrix, initialSeam)
             }
-            val seamPoints = seam.seam.toSet()
-            image = image.map {
-                if (seamPoints.contains(Point(it.y, it.x))) RED else Color(it.red(), it.green(), it.blue(), it.alpha())
+
+            for (point in seam) {
+                image.awt().setRGB(point.x, point.y, RED.rgb)
             }
 
             image.output(PngWriter.NoCompression, File(outputFileName))
-        }
+          }
 
     }
 }
