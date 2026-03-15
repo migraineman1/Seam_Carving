@@ -2,24 +2,14 @@ package seamcarving
 
 import com.sksamuel.scrimage.ImmutableImage
 import com.sksamuel.scrimage.nio.PngWriter
-import com.sksamuel.scrimage.pixels.Pixel
-import kotlinx.coroutines.CoroutineScope
-import kotlinx.coroutines.Deferred
-import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.async
 import kotlinx.coroutines.awaitAll
 import kotlinx.coroutines.coroutineScope
-import kotlinx.coroutines.launch
-import java.awt.Color
-import java.awt.image.BufferedImage
+import kotlinx.coroutines.runBlocking
 import java.io.File
 import kotlin.math.sqrt
-import kotlinx.coroutines.runBlocking
-import java.awt.Color.RED
-import kotlin.math.min
 
 data class Point(val x: Int, val y: Int)
-data class PointData(val point: Point, val energy: Double)
 data class Seam(val seam: MutableList<Point>) {
     val size: Int get() = seam.size
     val lastIndex: Int get() = seam.lastIndex
@@ -28,7 +18,6 @@ data class Seam(val seam: MutableList<Point>) {
     operator fun iterator() = seam.iterator()
 }
 
-data class Energy(var energy: Double = Double.MAX_VALUE)
 data class EnergyMatrix(var energyMatrix: MutableList<MutableList<Double>>) {
     operator fun get(x: Int, y: Int): Double = energyMatrix[x][y]
     operator fun get(x: Int): MutableList<Double> = energyMatrix[x]
@@ -287,31 +276,64 @@ fun rotateImageCW(image: ImmutableImage): ImmutableImage {
     return rotatedImage
 }
 
+/**
+ * remove a vertical seam from the image
+ *
+ * @param image the image to remove the seam from
+ * @param seam the seam to remove
+ *
+ * @return the image with the seam removed
+ */
+fun removeVerticalSeam(image: ImmutableImage, seam: Seam): ImmutableImage {
+    val width = image.width
+    val height = image.height
+    val newImage = ImmutableImage.create(width - 1, height)
+
+    for (i in 0 until height) {
+        var x = seam[i].x
+        var y = seam[i].y
+        for (j in x until width - 1) {
+           image.awt().setRGB(j, y, image.awt().getRGB(j + 1, y))
+        }
+    }
+
+    for (x in 0 until width - 1) {
+        for (y in 0 until height) {
+            newImage.awt().setRGB(x, y, image.awt().getRGB(x, y))
+            }
+        }
+    return newImage
+}
+
 fun main(vararg args: String) {
-    if (args.size == 4) {
+    if (args.size == 8) {
         val inputFileName = args[1]
         val outputFileName = args[3]
+        val verticalSeamsToRemove = args[5].toInt()
+        val horizontalSeamsToRemove = args[7].toInt()
         val inFile = File(inputFileName)
         if (inFile.exists()) {
-            val image = ImmutableImage.loader().fromFile(inFile)
-            val width = image.width
-            val height = image.height
+            var image = ImmutableImage.loader().fromFile(inFile)
+            for (i in 0 until verticalSeamsToRemove) {
+                val width = image.width
+                val height = image.height
 
-            var seam = findVerticalSeam(image, width, height)
+                val seam = findVerticalSeam(image, width, height)
 
-            for (point in seam) {
-                image.awt().setRGB(point.x, point.y, RED.rgb)
+                image = removeVerticalSeam(image, seam)
             }
 
-            val spunImage = rotateImageCCW(image)
-            seam = findVerticalSeam(spunImage, height, width)
-            for (point in seam) {
-                spunImage.awt().setRGB(point.x, point.y, RED.rgb)
+            image = rotateImageCCW(image)
+            for (i in 0 until horizontalSeamsToRemove) {
+                val width = image.width
+                val height = image.height
+                val seam = findVerticalSeam(image, width, height)
+                image = removeVerticalSeam(image, seam)
             }
 
-            val imageOut = rotateImageCW(spunImage)
+            image = rotateImageCW(image)
 
-            imageOut.output(PngWriter.NoCompression, File(outputFileName))
+            image.output(PngWriter.NoCompression, File(outputFileName))
         }
 
     }
