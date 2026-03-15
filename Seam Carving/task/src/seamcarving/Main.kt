@@ -214,7 +214,7 @@ fun getSeam(cumulativeEnergyMatrix: CumulativeEnergyMatrix, seam: Seam): Seam {
  *
  * @return the rotated image
  */
-fun rotateImage(image: ImmutableImage): ImmutableImage {
+fun rotateImageCCW(image: ImmutableImage): ImmutableImage {
     val width = image.width
     val height = image.height
     val rotatedImage = ImmutableImage.create(height, width)
@@ -237,6 +237,56 @@ fun rotateImage(image: ImmutableImage): ImmutableImage {
     return rotatedImage
 }
 
+/**
+ * finds a vertical seam in the given image
+ *
+ * @param image the image to find a vertical seam in
+ * @param width the width of the image
+ * @param height the height of the image
+ *
+ * @return the vertical seam in the given image
+ */
+fun findVerticalSeam(image: ImmutableImage, width: Int, height: Int): Seam {
+    val seam: Seam = runBlocking {
+        val energyMatrix = calculateEnergyMatrix(width, height, image)
+        val cumulativeEnergyMatrix = calculateCumulativeEnergyMatrix(energyMatrix, width, height)
+
+        val bottomRow = (0 until width).map { cumulativeEnergyMatrix[it, height - 1] }
+        val minValue = bottomRow.minOrNull() ?: 0.0
+        val bottomOfSeam = bottomRow.indexOf(minValue)
+        val initialSeam = Seam(mutableListOf(Point(bottomOfSeam, height - 1)))
+        getSeam(cumulativeEnergyMatrix, initialSeam)
+    }
+    return seam
+}
+
+/**
+ *  rotates the image 90 degrees clockwise
+ *
+ */
+fun rotateImageCW(image: ImmutableImage): ImmutableImage {
+    val width = image.width
+    val height = image.height
+    val rotatedImage = ImmutableImage.create(height, width)
+
+    var x = 0         // x coordinate of image
+    var y = 0         // y coordinate of image
+    var v = height - 1 // x coordinate of rotatedImage
+    var w = 0         // y coordinate of rotatedImage
+    while (y < height && v < height) {
+        while (x < width && w < width) {
+            rotatedImage.awt().setRGB(v, w, image.awt().getRGB(x, y))
+            x++
+            w++
+        }
+        x = 0
+        y++
+        v--
+        w = 0
+    }
+    return rotatedImage
+}
+
 fun main(vararg args: String) {
     if (args.size == 4) {
         val inputFileName = args[1]
@@ -247,22 +297,19 @@ fun main(vararg args: String) {
             val width = image.width
             val height = image.height
 
-            val seam = runBlocking {
-                val energyMatrix = calculateEnergyMatrix(width, height, image)
-                val cumulativeEnergyMatrix = calculateCumulativeEnergyMatrix(energyMatrix, width, height)
-
-                val bottomRow = (0 until width).map { cumulativeEnergyMatrix[it, height - 1] }
-                val minValue = bottomRow.minOrNull() ?: 0.0
-                val bottomOfSeam = bottomRow.indexOf(minValue)
-                val initialSeam = Seam(mutableListOf(Point(bottomOfSeam, height - 1)))
-                getSeam(cumulativeEnergyMatrix, initialSeam)
-            }
+            var seam = findVerticalSeam(image, width, height)
 
             for (point in seam) {
                 image.awt().setRGB(point.x, point.y, RED.rgb)
             }
 
-            val imageOut = rotateImage(image)
+            val spunImage = rotateImageCCW(image)
+            seam = findVerticalSeam(spunImage, height, width)
+            for (point in seam) {
+                spunImage.awt().setRGB(point.x, point.y, RED.rgb)
+            }
+
+            val imageOut = rotateImageCW(spunImage)
 
             imageOut.output(PngWriter.NoCompression, File(outputFileName))
         }
